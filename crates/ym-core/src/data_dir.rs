@@ -97,21 +97,22 @@ pub fn resolve_data_dir(
 /// Returns `None` when the (canonicalized) path is not `<bundle>/Contents/MacOS/<exe>`.
 fn bundle_data_dir(exe: &Path) -> Option<PathBuf> {
     let exe = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
-    let macos_dir = exe.parent()?;
-    if macos_dir.file_name()? != "MacOS" {
-        return None;
+    let exe_dir = exe.parent()?;
+    if exe_dir.file_name().is_some_and(|name| name == "MacOS") {
+        if let Some(contents_dir) = exe_dir.parent() {
+            if contents_dir.file_name().is_some_and(|name| name == "Contents") {
+                return Some(contents_dir.join("Resources").join("data"));
+            }
+        }
     }
-    let contents_dir = macos_dir.parent()?;
-    if contents_dir.file_name()? != "Contents" {
-        return None;
-    }
-    Some(contents_dir.join("Resources").join("data"))
+    Some(exe_dir.join("data"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt;
 
     /// Creates `<root>/<relative>` as a directory and returns its path.
