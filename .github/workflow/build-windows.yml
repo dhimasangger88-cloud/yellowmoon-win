@@ -1,0 +1,84 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows, main]
+    paths:
+      - 'crates/**'
+      - 'src/**'
+      - 'src-tauri/**'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build-windows-x86_64
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Fetch model weights (SAM 2.1 & EoMT)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data/models/sam2 data/models/eomt
+          if [ ! -s data/models/sam2/sam2.1_hiera_small.f16.safetensors ]; then
+            gh release download models-sam2.1-small-1 \
+              --repo ngriaznov/yellowmoon \
+              --pattern sam2.1_hiera_small.f16.safetensors \
+              --dir data/models/sam2 --clobber || true
+          fi
+          if [ ! -s data/models/eomt/eomt_coco_panoptic_small.f16.safetensors ]; then
+            gh release download models-eomt-small-1 \
+              --repo ngriaznov/yellowmoon \
+              --pattern eomt_coco_panoptic_small.f16.safetensors \
+              --dir data/models/eomt --clobber || true
+          fi
+
+      - name: Ensure THIRD-PARTY.md exists
+        shell: bash
+        run: |
+          if [ ! -f THIRD-PARTY.md ] && [ -f tools/licences/THIRD-PARTY.stub.md ]; then
+            cp tools/licences/THIRD-PARTY.stub.md THIRD-PARTY.md
+          fi
+
+      - name: Build sidecar CLI (ym.exe)
+        shell: bash
+        run: |
+          cargo build -p ym-cli --release --target x86_64-pc-windows-msvc
+          mkdir -p src-tauri/binaries
+          cp target/x86_64-pc-windows-msvc/release/ym.exe src-tauri/binaries/ym-x86_64-pc-windows-msvc.exe
+
+      - name: Build Tauri Windows installers (.exe / .msi)
+        run: npx tauri build --config src-tauri/tauri.windows.conf.json
+
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yellowmoon-windows-x86_64
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
+          if-no-files-found: error
